@@ -90,7 +90,7 @@ jobs:
           cache-to: type=gha,mode=max
 
       - name: Scan image for HIGH/CRITICAL fixable vulnerabilities (Trivy)
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@v0.28.0
         with:
           image-ref: prioritysuite:ci-test
           format: table
@@ -103,8 +103,8 @@ jobs:
         run: |
           set -eu
           DATA_DIR="$(mktemp -d)"
-          chown 10001:10001 "${DATA_DIR}"
-          chmod 700 "${DATA_DIR}"
+          sudo chown 10001:10001 "${DATA_DIR}"
+          sudo chmod 700 "${DATA_DIR}"
 
           # Verify container runs as non-root UID 10001
           UID_OUT="$(docker run --rm --entrypoint id prioritysuite:ci-test -u)"
@@ -131,7 +131,7 @@ jobs:
           cleanup() {
             docker logs "${CID}" || true
             docker rm -f "${CID}" >/dev/null 2>&1 || true
-            rm -rf "${DATA_DIR}"
+            sudo rm -rf "${DATA_DIR}"
           }
           trap cleanup EXIT
 
@@ -187,6 +187,8 @@ jobs:
             type=semver,pattern={{major}}.{{minor}},enable=${{ github.event_name == 'release' && !github.event.release.prerelease }}
             type=semver,pattern={{major}},enable=${{ github.event_name == 'release' && !github.event.release.prerelease }}
             type=raw,value=${{ inputs.tag }},enable=${{ github.event_name == 'workflow_dispatch' && inputs.tag != '' }}
+            type=ref,event=branch,enable=${{ github.event_name == 'workflow_dispatch' && inputs.tag == '' }}
+            type=ref,event=tag,enable=${{ github.event_name == 'workflow_dispatch' && inputs.tag == '' }}
 
       - name: Build and push multi-arch image
         uses: docker/build-push-action@v6

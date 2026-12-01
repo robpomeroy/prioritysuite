@@ -79,7 +79,7 @@ VOLUME ["/data"]
 EXPOSE 8000
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
-    CMD ["python", "-c", "import os, urllib.request; hosts=[h.strip() for h in os.environ.get('ALLOWED_HOSTS','127.0.0.1').split(',') if h.strip() and h.strip()!='*']; host=(hosts[0].lstrip('.') if hosts else '127.0.0.1'); host='127.0.0.1' if host=='0.0.0.0' else host; req=urllib.request.Request('http://127.0.0.1:8000/healthz/', headers={'Host': host}); resp=urllib.request.urlopen(req, timeout=4); assert resp.status==200"]
+    CMD ["python", "-c", "import os, urllib.request; bind=os.environ.get('GUNICORN_BIND','0.0.0.0:8000').strip(); h,_,p=bind.rpartition(':'); p,h=(p,h.strip('[]')) if p.isdigit() else ('8000',bind.strip('[]')); probe='[::1]' if h in ('::','::1') else (h if h.startswith('127.') else '127.0.0.1'); hosts=[x.strip() for x in os.environ.get('ALLOWED_HOSTS','127.0.0.1').split(',') if x.strip() and x.strip()!='*']; hdr=(hosts[0].lstrip('.') if hosts else '127.0.0.1'); hdr='127.0.0.1' if hdr in ('0.0.0.0','::','[::]') else hdr; req=urllib.request.Request(f'http://{probe}:{p}/healthz/', headers={'Host': hdr}); resp=urllib.request.urlopen(req, timeout=4); assert resp.status==200"]
 
 ENTRYPOINT ["/app/docker/entrypoint.sh"]
 CMD ["gunicorn"]

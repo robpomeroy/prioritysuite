@@ -204,4 +204,4 @@ When a GitHub Release is published (or triggered manually via `workflow_dispatch
 
 **One-time repository secrets required in GitHub (`Settings → Secrets and variables → Actions`):**
 - `DOCKERHUB_USERNAME`: Your Docker Hub username (`robpomeroy`).
-- `DOCKERHUB_TOKEN`: A Docker Hub Personal Access Token with **Read & Write** permissions.
+- `DOCKERHUB_TOKEN`: A Docker Hub Personal Access Token with **Read, Write & Delete** permissions (required by `peter-evans/dockerhub-description` to sync `docker/README.md` after pushing the image).

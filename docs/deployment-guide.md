@@ -72,8 +72,45 @@ OLLAMA_ALLOWED_HOSTS=host.docker.internal
 Then configure `http://host.docker.internal:11434` in **Settings & LLM BYOK**.
 
 #### Backup & Upgrading (Standalone SQLite)
-- **Backup:** Back up the `/data` volume (e.g. `docker run --rm -v prioritysuite_data:/data -v "$PWD":/backup alpine tar czf /backup/prioritysuite-data.tar.gz -C /data .`).
-- **Upgrade:** Pull the newer image and recreate the container (`docker compose -f docker-compose.standalone.yml pull && docker compose -f docker-compose.standalone.yml up -d`). Schema migrations run automatically on startup.
+Always stop the container before archiving `/data` so SQLite database and journal files are copied in a consistent state:
+
+- **Backup (Option A — `docker run`):**
+  ```bash
+  docker stop prioritysuite
+  docker run --rm -v prioritysuite_data:/data -v "$PWD":/backup alpine tar czf /backup/prioritysuite-data.tar.gz -C /data .
+  docker start prioritysuite
+  ```
+- **Backup (Option B — Standalone Compose):** Compose prefixes the volume with your project directory name (e.g. `prioritysuite_prioritysuite_data`). Resolve the mounted volume automatically before archiving:
+  ```bash
+  VOLUME_NAME="$(docker inspect --format '{{ range .Mounts }}{{ if eq .Destination "/data" }}{{ .Name }}{{ end }}{{ end }}' "$(docker compose -f docker-compose.standalone.yml ps -q prioritysuite)")"
+  docker compose -f docker-compose.standalone.yml stop prioritysuite
+  docker run --rm -v "${VOLUME_NAME}:/data" -v "$PWD":/backup alpine tar czf /backup/prioritysuite-data.tar.gz -C /data .
+  docker compose -f docker-compose.standalone.yml start prioritysuite
+  ```
+- **Upgrade (Option A — `docker run`):** Pull the new image, remove the old container, and recreate it reusing the existing `prioritysuite_data` volume and the same `DJANGO_SECRET_KEY` (schema migrations run automatically on startup):
+  ```bash
+  docker pull robpomeroy/prioritysuite:latest
+  docker stop prioritysuite && docker rm prioritysuite
+  docker run -d \
+    --name prioritysuite \
+    --restart unless-stopped \
+    --read-only \
+    --tmpfs /tmp \
+    --cap-drop ALL \
+    --security-opt no-new-privileges:true \
+    -p 127.0.0.1:8000:8000 \
+    -v prioritysuite_data:/data \
+    -e DJANGO_SECRET_KEY="your-existing-secret-key" \
+    -e ALLOWED_HOSTS="localhost,127.0.0.1" \
+    -e SESSION_COOKIE_SECURE="False" \
+    -e CSRF_COOKIE_SECURE="False" \
+    robpomeroy/prioritysuite:latest
+  ```
+- **Upgrade (Option B — Standalone Compose):** Pull the newer image and recreate the service (migrations run automatically on startup):
+  ```bash
+  docker compose -f docker-compose.standalone.yml pull
+  docker compose -f docker-compose.standalone.yml up -d
+  ```
 
 ### 2.2 Production Docker Compose Stack (Gunicorn + MariaDB + Nginx)
 

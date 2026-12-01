@@ -47,13 +47,21 @@ else
 fi
 
 # 2. Run database migrations automatically unless explicitly disabled
-if [ "${1:-}" = "gunicorn" ]; then
+if [ "$#" -eq 0 ] || [ "${1:-}" = "gunicorn" ]; then
     if is_truthy "${AUTO_MIGRATE:-true}"; then
         python manage.py migrate --noinput
     fi
 
     if is_truthy "${DEMO_MODE:-false}" && is_truthy "${DEMO_AUTO_SEED:-false}"; then
         python manage.py reset_demo
+    fi
+
+    if [ "${1:-}" = "gunicorn" ]; then
+        shift
+    fi
+
+    if [ "$#" -gt 0 ]; then
+        exec gunicorn "$@"
     fi
 
     exec gunicorn config.wsgi:application \
