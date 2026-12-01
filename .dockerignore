@@ -1,0 +1,39 @@
+# Version control & CI
+.git/
+.github/
+.gitignore
+
+# Python environments & caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+
+# Local secrets, databases, certificates & review artifacts
+.env
+.env.*
+!.env.example
+db.sqlite3
+db.sqlite3-journal
+certs/
+findings/
+
+# Non-runtime tooling, tests & documentation
+tests/
+ansible/
+docs/
+docker/README.md
+bin/
+requirements-dev.txt
+docker-compose*.yml
+nginx.conf
+*.md
+!README.md

@@ -9,7 +9,7 @@ This guide covers deployment options for PrioritySuite, ranging from lightweight
 For personal standalone use or local development:
 
 ```bash
-git clone https://github.com/your-org/prioritysuite.git
+git clone https://github.com/robpomeroy/prioritysuite.git
 cd prioritysuite
 
 python -m venv .venv
@@ -26,9 +26,58 @@ database setup.
 
 ---
 
-## 2. Docker Compose Deployment (Gunicorn + MariaDB + Nginx)
+## 2. Docker Container Deployment
 
-For hosted, multi-user deployments, the repository includes a complete `docker-compose.yml` configuration:
+Official multi-architecture container images (`linux/amd64` and `linux/arm64`) are published to Docker Hub as [`robpomeroy/prioritysuite`](https://hub.docker.com/r/robpomeroy/prioritysuite).
+
+The container image runs as an unprivileged non-root user (`UID 10001`), serves static assets natively via WhiteNoise, supports `--read-only` root filesystems, automatically runs database migrations on startup (`AUTO_MIGRATE=True`), and exposes a `/healthz/` healthcheck endpoint.
+
+### 2.1 Single-Container Quick Start (SQLite)
+
+For personal self-hosting or local evaluation without managing a separate database or reverse proxy:
+
+#### Option A: Single `docker run` Command
+```bash
+docker run -d \
+  --name prioritysuite \
+  --restart unless-stopped \
+  --read-only \
+  --tmpfs /tmp \
+  --cap-drop ALL \
+  --security-opt no-new-privileges:true \
+  -p 127.0.0.1:8000:8000 \
+  -v prioritysuite_data:/data \
+  -e DJANGO_SECRET_KEY="$(openssl rand -base64 48)" \
+  -e ALLOWED_HOSTS="localhost,127.0.0.1" \
+  -e SESSION_COOKIE_SECURE="False" \
+  -e CSRF_COOKIE_SECURE="False" \
+  robpomeroy/prioritysuite:latest
+```
+
+Open `http://127.0.0.1:8000` in your browser and register an account.
+
+> **Security Note:** `SESSION_COOKIE_SECURE` and `CSRF_COOKIE_SECURE` default to `True` when `DEBUG=False`. Only set them to `False` when accessing the app over plain `http://localhost` on your own machine. Always leave them `True` behind an HTTPS reverse proxy.
+
+#### Option B: Standalone Docker Compose
+```bash
+export DJANGO_SECRET_KEY="$(openssl rand -base64 48)"
+docker compose -f docker-compose.standalone.yml up -d
+```
+
+#### Connecting to Ollama on the Docker Host
+If you run Ollama on your host machine rather than inside Docker, add `--add-host=host.docker.internal:host-gateway` (or uncomment `extra_hosts` in `docker-compose.standalone.yml`) and set:
+```bash
+OLLAMA_ALLOWED_HOSTS=host.docker.internal
+```
+Then configure `http://host.docker.internal:11434` in **Settings & LLM BYOK**.
+
+#### Backup & Upgrading (Standalone SQLite)
+- **Backup:** Back up the `/data` volume (e.g. `docker run --rm -v prioritysuite_data:/data -v "$PWD":/backup alpine tar czf /backup/prioritysuite-data.tar.gz -C /data .`).
+- **Upgrade:** Pull the newer image and recreate the container (`docker compose -f docker-compose.standalone.yml pull && docker compose -f docker-compose.standalone.yml up -d`). Schema migrations run automatically on startup.
+
+### 2.2 Production Docker Compose Stack (Gunicorn + MariaDB + Nginx)
+
+For hosted, multi-user deployments, `docker-compose.yml` combines the prebuilt `robpomeroy/prioritysuite` image with **MariaDB 11.4** and an **Nginx TLS** reverse proxy:
 
 ```text
                   +--------------------------------+
@@ -41,30 +90,29 @@ For hosted, multi-user deployments, the repository includes a complete `docker-c
                   |       Nginx TLS Reverse Proxy  |
                   +--------------------------------+
                                   |
-                 +----------------+----------------+
-                 |                                 |
-                 | Static Files                    | WSGI Proxy
-                 v                                 v
-    +-------------------------+       +-------------------------+
-    |      Static Volume      |       |  PrioritySuite Gunicorn |
-    |      (/app/staticfiles) |       |       (Port 8000)       |
-    +-------------------------+       +-------------------------+
-                                                   |
-                                                   | MySQL Protocol
-                                                   v
-                                      +-------------------------+
-                                      |     MariaDB 11.4 DB     |
-                                      |       (Port 3306)       |
-                                      +-------------------------+
+                                  | WSGI Proxy (App + WhiteNoise Static Assets)
+                                  v
+                     +-------------------------+
+                     |  PrioritySuite Gunicorn |
+                     |       (Port 8000)       |
+                     +-------------------------+
+                                  |
+                                  | MySQL Protocol
+                                  v
+                     +-------------------------+
+                     |     MariaDB 11.4 DB     |
+                     |       (Port 3306)       |
+                     +-------------------------+
 ```
 
-### Steps to Run:
+#### Steps to Run:
 
-1. Copy `.env.example` to `.env` and configure your production secret key and passwords:
+1. Copy `.env.example` to `.env` and configure your production secret key, hosts, and database credentials:
    ```bash
    cp .env.example .env
-   # Edit .env and set DJANGO_SECRET_KEY, ALLOWED_HOSTS, DB_PASSWORD, etc.
-   # Optionally set OLLAMA_ALLOWED_HOSTS (e.g. "ollama,host.docker.internal") to permit specific Ollama endpoints
+   # Generate a strong secret key: openssl rand -base64 48
+   # Set DJANGO_SECRET_KEY, ALLOWED_HOSTS, CSRF_TRUSTED_ORIGINS, DB_PASSWORD, DB_ROOT_PASSWORD
+   # Optionally set OLLAMA_ALLOWED_HOSTS (e.g. "ollama,host.docker.internal")
    ```
 
 2. Generate or place your TLS certificates in `./certs/`:
@@ -75,18 +123,47 @@ For hosted, multi-user deployments, the repository includes a complete `docker-c
    openssl req -x509 -nodes -days 365 -newkey rsa:2048 -keyout certs/privkey.pem -out certs/fullchain.pem -subj "/CN=localhost"
    ```
 
-2. Build and start containers in the background:
+3. Start the stack in the background (MariaDB healthcheck waits automatically before `web` starts and runs migrations):
    ```bash
-   docker compose up -d --build
+   docker compose up -d
    ```
+   *(If building from local source instead of pulling from Docker Hub, run `docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build`.)*
 
-3. Run migrations and create initial administrator inside the container:
+4. Create an initial administrator inside the container (optional):
    ```bash
-   docker compose exec web python manage.py migrate
    docker compose exec web python manage.py createsuperuser
    ```
 
-4. Access PrioritySuite at `http://your-server-ip/` or your configured domain.
+5. Access PrioritySuite at `https://your-domain/` (HTTP port 80 redirects automatically to HTTPS).
+
+### 2.3 Running Behind an Existing Reverse Proxy (Caddy, Traefik, Nginx Proxy Manager)
+
+If you already terminate TLS on an external reverse proxy:
+- Run the standalone container (or `web` + `db` without the bundled `nginx` service).
+- Ensure your proxy forwards the standard `Host` and `X-Forwarded-Proto: https` headers.
+- Set `ALLOWED_HOSTS=priorities.example.com` and `CSRF_TRUSTED_ORIGINS=https://priorities.example.com`.
+- Leave `SESSION_COOKIE_SECURE=True` and `CSRF_COOKIE_SECURE=True`.
+
+### 2.4 Container Environment Variable Reference
+
+| Variable | Default | Description |
+| :--- | :--- | :--- |
+| `DJANGO_SECRET_KEY` | *(required)* | Cryptographic secret key (required when `DEBUG=False`). |
+| `DEBUG` | `False` | Keep `False` in all container deployments. |
+| `ALLOWED_HOSTS` | `localhost,127.0.0.1,[::1]` | Comma-separated allowed HTTP `Host` headers. |
+| `CSRF_TRUSTED_ORIGINS` | `""` | Comma-separated HTTPS origins (e.g. `https://priorities.example.com`). |
+| `DATABASE_ENGINE` | `sqlite` | `sqlite` or `mysql` (for MariaDB/MySQL). |
+| `SQLITE_PATH` | `/data/db.sqlite3` | SQLite database file path in standalone mode. |
+| `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_HOST`, `DB_PORT` | — | MariaDB/MySQL settings when `DATABASE_ENGINE=mysql`. |
+| `DB_CONN_MAX_AGE` | `60` | Persistent DB connection lifetime in seconds (MariaDB/MySQL). |
+| `ENCRYPTION_KEY` | `""` | Optional 32-byte URL-safe base64 Fernet key for BYOK API keys. |
+| `OLLAMA_ALLOWED_HOSTS` | `""` | Comma-separated allowlisted Ollama hosts (e.g. `host.docker.internal`). |
+| `SESSION_COOKIE_SECURE` / `CSRF_COOKIE_SECURE` | `True` | Set `False` only for local `http://localhost` evaluation without TLS. |
+| `AUTO_MIGRATE` | `True` | Run `python manage.py migrate --noinput` on container startup. |
+| `WAIT_FOR_DB` | `True` | Wait for `DB_HOST:DB_PORT` TCP readiness before starting when using MariaDB/MySQL. |
+| `GUNICORN_WORKERS` / `GUNICORN_THREADS` / `GUNICORN_TIMEOUT` | `2` / `4` / `120` | Gunicorn worker concurrency and request timeout settings. |
+| `DJANGO_LOG_LEVEL` | `INFO` | Stdout logging verbosity (`DEBUG`, `INFO`, `WARNING`, `ERROR`). |
+| `DEMO_MODE` / `DEMO_USERNAME` / `DEMO_AUTO_SEED` | `False` / `demo` / `False` | Public demo mode and optional automatic startup seeding. |
 
 ---
 
@@ -155,7 +232,7 @@ FLUSH PRIVILEGES;
 ```bash
 sudo mkdir -p /var/www/prioritysuite
 sudo chown -R $USER:$USER /var/www/prioritysuite
-git clone https://github.com/your-org/prioritysuite.git /var/www/prioritysuite
+git clone https://github.com/robpomeroy/prioritysuite.git /var/www/prioritysuite
 cd /var/www/prioritysuite
 
 python3 -m venv .venv
@@ -227,7 +304,7 @@ sudo ln -s /etc/nginx/sites-available/prioritysuite /etc/nginx/sites-enabled/
 sudo nginx -t && sudo systemctl reload nginx
 ```
 
-*(For Apache with `mod_proxy` and `mod_wsgi`, see standard Apache reverse proxy configuration using `ProxyPass / unix:/run/priorityprobe.sock|http://localhost/`)*.
+*(For Apache with `mod_proxy` and `mod_wsgi`, see standard Apache reverse proxy configuration using `ProxyPass / unix:/run/prioritysuite.sock|http://localhost/`)*.
 
 ---
 

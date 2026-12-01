@@ -470,7 +470,9 @@ low operating costs.
   LLM integration                     Provider-independent adapter using
                                       provider APIs
 
-  Deployment                          Docker Compose
+  Deployment                          Prebuilt multi-arch OCI/Docker
+                                      images (Docker Hub), Docker
+                                      Compose, and Ansible playbooks
 
   Source control                      GitHub
   -----------------------------------------------------------------------
@@ -478,7 +480,7 @@ low operating costs.
 This avoids introducing a separate JavaScript application, microservices
 or unnecessary infrastructure.
 
-### 8.2 Multi-user and standalone operation
+### 8.2 Multi-user, standalone and containerised operation
 
 The application should support two deployment patterns:
 
@@ -495,13 +497,28 @@ A local installation should remain useful without an LLM connection. LLM
 features should be an enhancement, not a requirement for using the
 framework.
 
+To make both patterns easy to deploy without manual Python toolchain
+setup, PrioritySuite should also be distributed as an official
+containerised image (`linux/amd64` and `linux/arm64`) supporting:
+
+-   **Single-container standalone execution:** Running out of the box
+    with embedded static asset serving (WhiteNoise) and persistent
+    SQLite storage mounted at `/data`.
+-   **Multi-container hosted execution:** Running behind a TLS reverse
+    proxy (Nginx, Caddy, Traefik, etc.) connected to MariaDB via Docker
+    Compose.
+-   **Container security & operability:** Unprivileged non-root
+    execution, compatibility with read-only root filesystems,
+    12-factor environment configuration, automatic schema migrations,
+    stdout/stderr logging, and a `/healthz/` readiness endpoint.
+
 ### 8.3 Demo system and ephemeral sandbox mode
 
 For publicly accessible evaluation instances, the software should support a dedicated demonstration mode:
 
 1.  **Auto-population of sample data:** On startup or instance reset, the system can automatically populate one or more rich, realistic sample frameworks illustrating varied life situations, cross-domain decisions, and simulated LLM reflection logs.
 2.  **No-barrier exploration:** Visitors can explore the interface, examine cross-domain relationships, test decision workflows, and inspect export outputs without needing to register personal accounts or provide external LLM API credentials.
-3.  **Periodic scheduled reset:** To prevent data accumulation or inappropriate modifications by public visitors, the application should support an automated periodic refresh mechanism (e.g., a management command executed via systemd timer or cron) that safely purges visitor changes and restores the sample framework baseline.
+3.  **Periodic scheduled reset:** To prevent data accumulation or inappropriate modifications by public visitors, the application should support an automated periodic refresh mechanism (e.g., a management command executed via systemd timer, cron, or container execution) that safely purges visitor changes and restores the sample framework baseline. Containerised deployments may also opt into initial demo seeding on startup (`DEMO_AUTO_SEED=True`).
 4.  **Security boundaries:** Demo mode instances must disable administrative account elevation from the web UI and prevent external SSRF or unauthenticated credential exposure.
 
 ### 8.4 Initial data model

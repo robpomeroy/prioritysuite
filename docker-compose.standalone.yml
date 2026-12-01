@@ -1,0 +1,45 @@
+# Standalone single-container SQLite deployment using the official Docker Hub image.
+# Quick start:
+#   export DJANGO_SECRET_KEY="$(openssl rand -base64 48)"
+#   docker compose -f docker-compose.standalone.yml up -d
+#
+# Note: SESSION_COOKIE_SECURE / CSRF_COOKIE_SECURE default to False here so
+# http://localhost:8000 works out of the box. Set both to "True" when placing
+# this container behind an HTTPS reverse proxy.
+
+services:
+  prioritysuite:
+    image: ${PRIORITYSUITE_IMAGE:-robpomeroy/prioritysuite:latest}
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${PORT:-8000}:8000"
+    environment:
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?DJANGO_SECRET_KEY must be set}
+      DEBUG: "False"
+      ALLOWED_HOSTS: ${ALLOWED_HOSTS:-localhost,127.0.0.1}
+      CSRF_TRUSTED_ORIGINS: ${CSRF_TRUSTED_ORIGINS:-}
+      DATABASE_ENGINE: sqlite
+      SQLITE_PATH: /data/db.sqlite3
+      SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-False}
+      CSRF_COOKIE_SECURE: ${CSRF_COOKIE_SECURE:-False}
+      ENCRYPTION_KEY: ${ENCRYPTION_KEY:-}
+      OLLAMA_ALLOWED_HOSTS: ${OLLAMA_ALLOWED_HOSTS:-}
+      GUNICORN_WORKERS: ${GUNICORN_WORKERS:-2}
+      DEMO_MODE: ${DEMO_MODE:-False}
+      DEMO_USERNAME: ${DEMO_USERNAME:-demo}
+      DEMO_AUTO_SEED: ${DEMO_AUTO_SEED:-False}
+    volumes:
+      - prioritysuite_data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    # Uncomment to connect to an Ollama server running on the Docker host:
+    # extra_hosts:
+    #   - "host.docker.internal:host-gateway"
+
+volumes:
+  prioritysuite_data:

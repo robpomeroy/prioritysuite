@@ -39,8 +39,14 @@ prioritysuite/
 │   ├── css/autumn-theme.css # Autumn light/dark CSS variables
 │   └── js/theme.js          # Theme toggle script
 ├── tests/                   # Pytest test suite (>=85% coverage)
-├── Dockerfile               # Production container image
-├── docker-compose.yml       # Production stack: Django + MariaDB + Nginx
+├── docker/
+│   ├── entrypoint.sh        # Container startup (DB wait, auto-migrate, Gunicorn)
+│   └── README.md            # Docker Hub repository overview
+├── Dockerfile               # Multi-stage non-root production container image
+├── .dockerignore            # Excludes dev/test/secrets from build context
+├── docker-compose.yml       # Production stack: Prebuilt image + MariaDB + Nginx
+├── docker-compose.standalone.yml # Single-container SQLite quick start
+├── docker-compose.build.yml # Local build override for docker-compose.yml
 ├── requirements.txt         # Pinned production runtime dependencies
 ├── requirements-dev.txt     # Development, linting, and test dependencies
 └── pyproject.toml           # Pytest, Ruff, Mypy, Bandit configurations
@@ -58,7 +64,7 @@ prioritysuite/
 
 ```bash
 # Clone the repository
-git clone https://github.com/your-org/prioritysuite.git
+git clone https://github.com/robpomeroy/prioritysuite.git
 cd prioritysuite
 
 # Create and activate virtual environment
@@ -176,3 +182,26 @@ Under the hood, `reset_demo`:
    `seed_creator_framework`).
 4. Re-initializes sample `DecisionRecord` tension analyses and simulated
    `LLMReflectionLog` entries.
+
+---
+
+## 7. Container Build & Docker Hub Release Pipeline
+
+PrioritySuite ships a multi-stage, non-root OCI image (`Dockerfile`) and automated GitHub Actions release pipeline (`.github/workflows/docker-publish.yml`):
+
+### 7.1 Local Container Builds
+- Build and test the production Compose stack from local source:
+  ```bash
+  docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
+  ```
+- Health endpoint: `GET /healthz/` (`config/views.py`) executes `SELECT 1` against the active database and returns `200 {"status": "ok"}` (or `503` on database failure).
+
+### 7.2 Automated Docker Hub Publishing Setup
+When a GitHub Release is published (or triggered manually via `workflow_dispatch`), `.github/workflows/docker-publish.yml`:
+1. Runs the full QA gate (`ruff`, `mypy`, `bandit`, `makemigrations --check --dry-run`, `pytest --cov-fail-under=85`).
+2. Builds the `linux/amd64` image, scans it with Trivy for fixable `HIGH`/`CRITICAL` vulnerabilities, and runs a hardened read-only container smoke test.
+3. Builds and pushes a multi-arch (`linux/amd64`, `linux/arm64`) image with SBOM and provenance attestations to `robpomeroy/prioritysuite` on Docker Hub, tagging SemVer releases (`X.Y.Z`, `X.Y`, `X`, `latest`) and syncing `docker/README.md`.
+
+**One-time repository secrets required in GitHub (`Settings → Secrets and variables → Actions`):**
+- `DOCKERHUB_USERNAME`: Your Docker Hub username (`robpomeroy`).
+- `DOCKERHUB_TOKEN`: A Docker Hub Personal Access Token with **Read & Write** permissions.

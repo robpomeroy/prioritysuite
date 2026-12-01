@@ -4263,3 +4263,46 @@ def test_v050_historical_snapshots_and_comparison(client, user):
                 ]
             },
         )
+
+
+def test_healthz_endpoint(db, client):
+    from django.db import DatabaseError
+
+    resp = client.get("/healthz/")
+    assert resp.status_code == 200
+    assert resp.json() == {"status": "ok"}
+
+    # POST is not allowed on healthz
+    assert client.post("/healthz/").status_code == 405
+
+    # Database error returns 503 without leaking internal details
+    with patch("config.views.connection.cursor", side_effect=DatabaseError("db unavailable")):
+        err_resp = client.get("/healthz/")
+    assert err_resp.status_code == 503
+    assert err_resp.json() == {"status": "error"}
+
+
+def test_container_settings_csrf_and_whitenoise(monkeypatch):
+    import importlib
+
+    import config.settings
+
+    monkeypatch.setenv(
+        "CSRF_TRUSTED_ORIGINS",
+        "https://priorities.example.com, https://demo.example.com ",
+    )
+    importlib.reload(config.settings)
+    assert config.settings.CSRF_TRUSTED_ORIGINS == [
+        "https://priorities.example.com",
+        "https://demo.example.com",
+    ]
+    assert "whitenoise.middleware.WhiteNoiseMiddleware" in config.settings.MIDDLEWARE
+    assert (
+        config.settings.STORAGES["staticfiles"]["BACKEND"]
+        == "whitenoise.storage.CompressedStaticFilesStorage"
+    )
+
+    # Restore default settings
+    monkeypatch.delenv("CSRF_TRUSTED_ORIGINS", raising=False)
+    importlib.reload(config.settings)
+

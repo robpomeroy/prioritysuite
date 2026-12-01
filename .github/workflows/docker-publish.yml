@@ -1,0 +1,213 @@
+name: Docker Build, Test & Publish
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Optional image tag override (e.g. 0.6.0-rc1). Defaults to ref/version."
+        required: false
+        type: string
+      push_latest:
+        description: "Also update the :latest tag"
+        required: false
+        default: true
+        type: boolean
+  pull_request:
+    paths:
+      - "Dockerfile"
+      - ".dockerignore"
+      - "docker/**"
+      - "docker-compose*.yml"
+      - "nginx.conf"
+      - "pyproject.toml"
+      - "requirements.txt"
+      - "config/**"
+      - ".github/workflows/docker-publish.yml"
+
+permissions:
+  contents: read
+
+env:
+  DOCKERHUB_REPO: robpomeroy/prioritysuite
+
+jobs:
+  qa:
+    name: Quality Assurance Gate
+    runs-on: ubuntu-latest
+    env:
+      LITELLM_LOCAL_MODEL_COST_MAP: "True"
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt -r requirements-dev.txt
+
+      - name: Ruff (Linting & Style)
+        run: ruff check .
+
+      - name: Mypy (Static Type Analysis)
+        run: mypy manage.py tests accounts config decisions exports frameworks llm
+
+      - name: Bandit (Security Vulnerability Scan)
+        run: bandit -c pyproject.toml -r accounts config decisions exports frameworks llm -q
+
+      - name: Django Migration Drift Check
+        run: python manage.py makemigrations --check --dry-run
+
+      - name: Pytest (Full Test Suite & Coverage >= 85%)
+        run: pytest --cov=. --cov-report=term-missing --cov-fail-under=85
+
+  docker-test:
+    name: Build & Smoke Test Container
+    needs: qa
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build single-arch image for testing
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          load: true
+          tags: prioritysuite:ci-test
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Scan image for HIGH/CRITICAL fixable vulnerabilities (Trivy)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: prioritysuite:ci-test
+          format: table
+          exit-code: "1"
+          ignore-unfixed: true
+          vuln-type: "os,library"
+          severity: "CRITICAL,HIGH"
+
+      - name: Smoke test hardened non-root container
+        run: |
+          set -eu
+          DATA_DIR="$(mktemp -d)"
+          chown 10001:10001 "${DATA_DIR}"
+          chmod 700 "${DATA_DIR}"
+
+          # Verify container runs as non-root UID 10001
+          UID_OUT="$(docker run --rm --entrypoint id prioritysuite:ci-test -u)"
+          if [ "${UID_OUT}" = "0" ]; then
+            echo "ERROR: Container must not run as root."
+            exit 1
+          fi
+
+          # Start hardened read-only container with persistent /data volume
+          CID="$(docker run -d \
+            --name prioritysuite-smoke \
+            --read-only \
+            --tmpfs /tmp \
+            --cap-drop ALL \
+            --security-opt no-new-privileges:true \
+            -p 127.0.0.1:8000:8000 \
+            -v "${DATA_DIR}:/data" \
+            -e DJANGO_SECRET_KEY="ci-smoke-test-secret-key-only" \
+            -e ALLOWED_HOSTS="localhost,127.0.0.1" \
+            -e SESSION_COOKIE_SECURE="False" \
+            -e CSRF_COOKIE_SECURE="False" \
+            prioritysuite:ci-test)"
+
+          cleanup() {
+            docker logs "${CID}" || true
+            docker rm -f "${CID}" >/dev/null 2>&1 || true
+            rm -rf "${DATA_DIR}"
+          }
+          trap cleanup EXIT
+
+          # Wait for Docker HEALTHCHECK to report healthy
+          for i in $(seq 1 30); do
+            STATUS="$(docker inspect --format='{{.State.Health.Status}}' "${CID}")"
+            if [ "${STATUS}" = "healthy" ]; then
+              break
+            fi
+            sleep 2
+          done
+
+          if [ "$(docker inspect --format='{{.State.Health.Status}}' "${CID}")" != "healthy" ]; then
+            echo "ERROR: Container failed to become healthy."
+            exit 1
+          fi
+
+          # Verify /healthz/, login page, and WhiteNoise static asset serving
+          curl -fsS http://127.0.0.1:8000/healthz/ | grep -q '"status": "ok"'
+          curl -fsS -o /dev/null -w "%{http_code}" http://127.0.0.1:8000/accounts/login/ | grep -q '^200$'
+          curl -fsS -o /dev/null -w "%{http_code}" http://127.0.0.1:8000/static/css/autumn-theme.css | grep -q '^200$'
+
+  docker-publish:
+    name: Publish Multi-Arch Image to Docker Hub
+    needs: docker-test
+    if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Extract Docker metadata & SemVer tags
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.DOCKERHUB_REPO }}
+          flavor: |
+            latest=${{ github.event_name == 'release' && !github.event.release.prerelease || (github.event_name == 'workflow_dispatch' && inputs.push_latest) }}
+          tags: |
+            type=semver,pattern={{version}},enable=${{ github.event_name == 'release' }}
+            type=semver,pattern={{major}}.{{minor}},enable=${{ github.event_name == 'release' && !github.event.release.prerelease }}
+            type=semver,pattern={{major}},enable=${{ github.event_name == 'release' && !github.event.release.prerelease }}
+            type=raw,value=${{ inputs.tag }},enable=${{ github.event_name == 'workflow_dispatch' && inputs.tag != '' }}
+
+      - name: Build and push multi-arch image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            APP_VERSION=${{ steps.meta.outputs.version }}
+          provenance: mode=max
+          sbom: true
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Sync Docker Hub repository description
+        uses: peter-evans/dockerhub-description@v4
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+          repository: ${{ env.DOCKERHUB_REPO }}
+          readme-filepath: ./docker/README.md
+          short-description: "Private, user-led personal priorities & cross-domain decision-making framework."

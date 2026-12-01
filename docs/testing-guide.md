@@ -55,6 +55,12 @@ This verifies Ruff style checks, Mypy static typing across all modules, Bandit
 security scanning, Django migration drift, and the full Pytest suite with
 `--cov-fail-under=85`. All checks must pass cleanly.
 
+### 2.4 Continuous Integration & Container Smoke Tests
+GitHub Actions (`.github/workflows/docker-publish.yml`) runs the full QA gate on
+every release and Docker-related pull request, followed by:
+- **Trivy Vulnerability Scan:** Checks the built image for fixable `HIGH` and `CRITICAL` vulnerabilities.
+- **Hardened Container Smoke Test:** Launches the built container with `--read-only`, `--tmpfs /tmp`, `--cap-drop ALL`, and a persistent `/data` volume, verifying non-root execution (`UID 10001`), Docker `HEALTHCHECK` readiness, `GET /healthz/` (`200 {"status": "ok"}`), `GET /accounts/login/`, and WhiteNoise static asset delivery.
+
 ---
 
 ## 3. Test Suite Structure (`tests/test_prioritysuite.py`)
