@@ -61,6 +61,8 @@ every release and Docker-related pull request, followed by:
 - **Trivy Vulnerability Scan:** Checks the built image for fixable `HIGH` and `CRITICAL` vulnerabilities.
 - **Hardened Container Smoke Test:** Launches the built container with `--read-only`, `--tmpfs /tmp`, `--cap-drop ALL`, and a persistent `/data` volume, verifying non-root execution (`UID 10001`), Docker `HEALTHCHECK` readiness, `GET /healthz/` (`200 {"status": "ok"}`), `GET /accounts/login/`, and WhiteNoise static asset delivery.
 
+To run the same build and smoke test locally before pushing or publishing a release, see Section 7.1 of the [Developer Guide](developer-guide.md#71-testing-the-docker-image-before-publication).
+
 ---
 
 ## 3. Test Suite Structure (`tests/test_prioritysuite.py`)

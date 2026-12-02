@@ -189,11 +189,50 @@ Under the hood, `reset_demo`:
 
 PrioritySuite ships a multi-stage, non-root OCI image (`Dockerfile`) and automated GitHub Actions release pipeline (`.github/workflows/docker-publish.yml`):
 
-### 7.1 Local Container Builds
-- Build and test the production Compose stack from local source:
-  ```bash
-  docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
-  ```
+### 7.1 Testing the Docker Image Before Publication
+Before tagging a public release, you can verify the container build and runtime behaviour locally or via CI:
+
+1. **Local Single-Container Build & Smoke Test (SQLite):**
+   ```bash
+   # Build from local source
+   docker build -t prioritysuite:local-test .
+
+   # Run in hardened read-only mode with a temporary volume
+   docker run -d \
+     --name prioritysuite-test \
+     --read-only \
+     --tmpfs /tmp \
+     --cap-drop ALL \
+     --security-opt no-new-privileges:true \
+     -p 127.0.0.1:8000:8000 \
+     -v prioritysuite_test_data:/data \
+     -e DJANGO_SECRET_KEY="$(openssl rand -base64 48)" \
+     -e ALLOWED_HOSTS="localhost,127.0.0.1" \
+     -e SESSION_COOKIE_SECURE="False" \
+     -e CSRF_COOKIE_SECURE="False" \
+     prioritysuite:local-test
+
+   # Verify non-root UID (10001), healthcheck, and HTTP endpoints
+   docker exec prioritysuite-test id -u
+   docker inspect --format='{{.State.Health.Status}}' prioritysuite-test
+   curl -fsS http://127.0.0.1:8000/healthz/
+   curl -fsS -o /dev/null -w "%{http_code}\n" http://127.0.0.1:8000/accounts/login/
+   curl -fsS -o /dev/null -w "%{http_code}\n" http://127.0.0.1:8000/static/css/autumn-theme.css
+
+   # Clean up
+   docker rm -f prioritysuite-test
+   docker volume rm prioritysuite_test_data
+   ```
+
+2. **Local Production Compose Stack Build (MariaDB + Nginx):**
+   ```bash
+   docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
+   ```
+
+3. **Automated CI Verification (Pull Requests & Pre-Releases):**
+   - **Pull Requests:** Opening a PR automatically runs the `qa` and `docker-test` jobs (full `linux/amd64` build, Trivy vulnerability scan, and hardened container smoke test) without pushing to Docker Hub.
+   - **Pre-Release / Manual Staging Tag:** To test the full multi-arch (`amd64` + `arm64`) publish pipeline without updating `:latest`, either publish a GitHub Pre-release (e.g. `v0.6.0-rc1`) or run **Actions → Docker Build, Test & Publish → Run workflow** with a custom `tag` (e.g. `test-rc1`) and `push_latest: false`.
+
 - Health endpoint: `GET /healthz/` (`config/views.py`) executes `SELECT 1` against the active database and returns `200 {"status": "ok"}` (or `503` on database failure).
 
 ### 7.2 Automated Docker Hub Publishing Setup
