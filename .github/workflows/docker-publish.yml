@@ -215,8 +215,10 @@ jobs:
             APP_VERSION=${{ steps.meta.outputs.version }}
           provenance: mode=max
           sbom: true
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: |
+            type=gha,scope=linux/amd64
+            type=gha,scope=linux/arm64
+          cache-to: type=gha,mode=max,scope=multiarch
 
       - name: Sync Docker Hub repository description
         uses: peter-evans/dockerhub-description@v4
