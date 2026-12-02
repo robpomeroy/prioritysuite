@@ -21,10 +21,9 @@ ENV PATH="/opt/venv/bin:${PATH}"
 
 WORKDIR /build
 COPY requirements.txt ./
-RUN pip install --upgrade pip "setuptools>=78.1.1" && \
+RUN pip install --upgrade pip && \
     pip install -r requirements.txt "mysqlclient>=2.3.0,<3.0" && \
-    if pip show msgpack >/dev/null 2>&1; then pip install --upgrade "msgpack>=1.2.3"; fi && \
-    if pip show setuptools >/dev/null 2>&1; then pip install --upgrade "setuptools>=78.1.1"; fi
+    pip uninstall -y pip setuptools
 
 # ==============================================================================
 # Stage 2: Runtime — minimal non-root production image
@@ -50,16 +49,17 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     GUNICORN_THREADS="4" \
     GUNICORN_TIMEOUT="120"
 
-# Install security updates and minimal runtime libraries only (no compilers or dev headers)
+# Install security updates and minimal runtime libraries only; strip build-time pip/setuptools
 RUN apt-get update && \
     apt-get upgrade -y --no-install-recommends && \
     apt-get install -y --no-install-recommends \
         libmariadb3 \
         ca-certificates && \
-    rm -rf /var/lib/apt/lists/* && \
-    if python -m pip show setuptools >/dev/null 2>&1; then \
-        python -m pip install --no-cache-dir --upgrade "setuptools>=78.1.1"; \
-    fi
+    rm -rf /var/lib/apt/lists/* \
+           /usr/local/lib/python3.13/site-packages/pip* \
+           /usr/local/lib/python3.13/site-packages/setuptools* \
+           /usr/local/lib/python3.13/ensurepip \
+           /usr/local/bin/pip*
 
 # Create dedicated unprivileged user and persistent SQLite data directory
 RUN groupadd --gid 10001 prioritysuite && \
