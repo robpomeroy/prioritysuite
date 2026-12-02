@@ -89,15 +89,18 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
+      - name: Set up Trivy
+        uses: aquasecurity/setup-trivy@v0.3.1
+
       - name: Scan image for HIGH/CRITICAL fixable vulnerabilities (Trivy)
-        uses: aquasecurity/trivy-action@v0.28.0
-        with:
-          image-ref: prioritysuite:ci-test
-          format: table
-          exit-code: "1"
-          ignore-unfixed: true
-          vuln-type: "os,library"
-          severity: "CRITICAL,HIGH"
+        run: |
+          trivy image \
+            --format table \
+            --exit-code 1 \
+            --ignore-unfixed \
+            --pkg-types os,library \
+            --severity CRITICAL,HIGH \
+            prioritysuite:ci-test
 
       - name: Smoke test hardened non-root container
         run: |
