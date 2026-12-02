@@ -197,7 +197,7 @@ If you already terminate TLS on an external reverse proxy:
 | `ENCRYPTION_KEY` | `""` | Optional 32-byte URL-safe base64 Fernet key for BYOK API keys. |
 | `OLLAMA_ALLOWED_HOSTS` | `""` | Comma-separated allowlisted Ollama hosts (e.g. `host.docker.internal`). |
 | `SESSION_COOKIE_SECURE` / `CSRF_COOKIE_SECURE` | `True` | Set `False` only for local `http://localhost` evaluation without TLS. |
-| `NGINX_HOST` | `localhost` | Primary hostname used by the bundled Nginx reverse proxy for TLS and HTTP→HTTPS redirects. |
+| `NGINX_HOST` | *(required)* | Primary hostname used by the bundled Nginx reverse proxy for TLS and HTTP→HTTPS redirects. |
 | `AUTO_MIGRATE` | `True` | Run `python manage.py migrate --noinput` on container startup. Set `False` when scaling multiple `web` replicas and run migrations as a single pre-deploy job. |
 | `WAIT_FOR_DB` | `True` | Wait for `DB_HOST:DB_PORT` TCP readiness before starting when using MariaDB/MySQL. |
 | `GUNICORN_WORKERS` / `GUNICORN_THREADS` / `GUNICORN_TIMEOUT` | `2` / `4` / `120` | Gunicorn worker concurrency and request timeout settings. |

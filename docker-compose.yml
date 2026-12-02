@@ -70,7 +70,7 @@ services:
     image: nginx:1.27-alpine
     restart: unless-stopped
     environment:
-      NGINX_HOST: ${NGINX_HOST:-localhost}
+      NGINX_HOST: ${NGINX_HOST:?NGINX_HOST must be set in .env}
       NGINX_ENVSUBST_FILTER: NGINX_HOST
     ports:
       - "80:80"
