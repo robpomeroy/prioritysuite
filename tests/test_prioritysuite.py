@@ -4306,3 +4306,41 @@ def test_container_settings_csrf_and_whitenoise(monkeypatch):
     monkeypatch.delenv("CSRF_TRUSTED_ORIGINS", raising=False)
     importlib.reload(config.settings)
 
+
+def test_docker_healthcheck_probe_resolution(monkeypatch):
+    from docker.healthcheck import _extract_bind_from_cmdline, resolve_probe_url
+
+    assert (
+        _extract_bind_from_cmdline(
+            ["gunicorn", "config.wsgi:application", "--bind", "0.0.0.0:9000"]
+        )
+        == "0.0.0.0:9000"
+    )
+    assert (
+        _extract_bind_from_cmdline(
+            ["/opt/venv/bin/python", "/opt/venv/bin/gunicorn", "--bind=127.0.0.1:8080"]
+        )
+        == "127.0.0.1:8080"
+    )
+    assert _extract_bind_from_cmdline(["gunicorn", "-b", "[::]:8443"]) == "[::]:8443"
+    assert _extract_bind_from_cmdline(["python", "manage.py", "runserver"]) is None
+
+    monkeypatch.setenv("ALLOWED_HOSTS", "0.0.0.0,priorities.example.com")
+    monkeypatch.delenv("HEALTHCHECK_URL", raising=False)
+    with patch("docker.healthcheck._detect_gunicorn_bind", return_value="0.0.0.0:9000"):
+        url, host_hdr = resolve_probe_url()
+    assert url == "http://127.0.0.1:9000/healthz/"
+    assert host_hdr == "127.0.0.1"
+
+    monkeypatch.setenv("ALLOWED_HOSTS", "priorities.example.com")
+    monkeypatch.setenv("GUNICORN_BIND", "0.0.0.0:8088")
+    with patch("docker.healthcheck._detect_gunicorn_bind", return_value=None):
+        url2, host_hdr2 = resolve_probe_url()
+    assert url2 == "http://127.0.0.1:8088/healthz/"
+    assert host_hdr2 == "priorities.example.com"
+
+    monkeypatch.setenv("HEALTHCHECK_URL", "http://127.0.0.1:9500/healthz/")
+    url3, _ = resolve_probe_url()
+    assert url3 == "http://127.0.0.1:9500/healthz/"
+
+
