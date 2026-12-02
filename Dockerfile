@@ -1,25 +1,92 @@
-FROM python:3.13-slim
+# syntax=docker/dockerfile:1
+
+# ==============================================================================
+# Stage 1: Builder — compile C extensions (e.g. mysqlclient) into /opt/venv
+# ==============================================================================
+FROM python:3.13-slim-bookworm AS builder
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    DEBIAN_FRONTEND=noninteractive
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PIP_NO_CACHE_DIR=1
 
-WORKDIR /app
-
-# Install system dependencies
 RUN apt-get update && apt-get install -y --no-install-recommends \
     gcc \
     default-libmysqlclient-dev \
     pkg-config \
-    curl \
     && rm -rf /var/lib/apt/lists/*
 
-COPY requirements.txt pyproject.toml ./
-RUN pip install --no-cache-dir --upgrade pip && \
-    pip install --no-cache-dir -r requirements.txt mysqlclient gunicorn
+RUN python -m venv /opt/venv
+ENV PATH="/opt/venv/bin:${PATH}"
 
-COPY . .
+WORKDIR /build
+COPY requirements.txt ./
+RUN pip install --upgrade pip && \
+    pip install -r requirements.txt "mysqlclient>=2.3.0,<3.0" && \
+    pip uninstall -y pip setuptools
 
+# ==============================================================================
+# Stage 2: Runtime — minimal non-root production image
+# ==============================================================================
+FROM python:3.13-slim-bookworm AS runtime
+
+ARG APP_VERSION="0.5.0"
+
+LABEL org.opencontainers.image.title="PrioritySuite" \
+      org.opencontainers.image.description="Personal priorities and decision-making framework suite" \
+      org.opencontainers.image.version="${APP_VERSION}" \
+      org.opencontainers.image.source="https://github.com/robpomeroy/prioritysuite" \
+      org.opencontainers.image.url="https://hub.docker.com/r/robpomeroy/prioritysuite" \
+      org.opencontainers.image.licenses="MIT"
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PATH="/opt/venv/bin:${PATH}" \
+    DEBUG="False" \
+    SQLITE_PATH="/data/db.sqlite3" \
+    GUNICORN_BIND="0.0.0.0:8000" \
+    GUNICORN_WORKERS="2" \
+    GUNICORN_THREADS="4" \
+    GUNICORN_TIMEOUT="120"
+
+# Install security updates and minimal runtime libraries only; strip build-time pip/setuptools
+RUN apt-get update && \
+    apt-get upgrade -y --no-install-recommends && \
+    apt-get install -y --no-install-recommends \
+        libmariadb3 \
+        ca-certificates && \
+    rm -rf /var/lib/apt/lists/* \
+           /usr/local/lib/python3.13/site-packages/pip* \
+           /usr/local/lib/python3.13/site-packages/setuptools* \
+           /usr/local/lib/python3.13/ensurepip \
+           /usr/local/bin/pip*
+
+# Create dedicated unprivileged user and persistent SQLite data directory
+RUN groupadd --gid 10001 prioritysuite && \
+    useradd --uid 10001 --gid prioritysuite --shell /usr/sbin/nologin --create-home prioritysuite && \
+    mkdir -p /app /data && \
+    chown -R prioritysuite:prioritysuite /app /data && \
+    chmod 700 /data
+
+COPY --from=builder /opt/venv /opt/venv
+
+WORKDIR /app
+COPY --chown=prioritysuite:prioritysuite . .
+RUN chmod 755 /app/docker/entrypoint.sh
+
+USER prioritysuite
+
+# Bake static assets into the image for WhiteNoise (no build secret persisted in ENV)
+RUN DJANGO_SECRET_KEY="build-time-collectstatic-placeholder" \
+    DEBUG="False" \
+    ALLOWED_HOSTS="localhost" \
+    python manage.py collectstatic --noinput
+
+VOLUME ["/data"]
 EXPOSE 8000
 
-CMD ["sh", "-c", "python manage.py collectstatic --noinput && gunicorn config.wsgi:application --bind 0.0.0.0:8000 --workers 3 --timeout 120"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+    CMD ["python", "/app/docker/healthcheck.py"]
+
+ENTRYPOINT ["/app/docker/entrypoint.sh"]
+CMD ["gunicorn"]

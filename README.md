@@ -22,11 +22,31 @@
 
 ---
 
-## Quick Start (Development with SQLite)
+## Quick Start with Docker (Recommended)
+
+Run PrioritySuite in a single container with persistent SQLite storage using the official multi-arch (`amd64` / `arm64`) [Docker Hub image](https://hub.docker.com/r/robpomeroy/prioritysuite):
+
+```bash
+docker run -d \
+  --name prioritysuite \
+  -p 127.0.0.1:8000:8000 \
+  -v prioritysuite_data:/data \
+  -e DJANGO_SECRET_KEY="$(openssl rand -base64 48)" \
+  -e ALLOWED_HOSTS="localhost,127.0.0.1" \
+  -e SESSION_COOKIE_SECURE="False" \
+  -e CSRF_COOKIE_SECURE="False" \
+  robpomeroy/prioritysuite:latest
+```
+
+Visit [http://127.0.0.1:8000](http://127.0.0.1:8000) in your browser. See the [Deployment Guide](docs/deployment-guide.md) for `docker-compose.standalone.yml`, connecting to Ollama, and production HTTPS stacks.
+
+---
+
+## Quick Start (Local Development with SQLite)
 
 ```bash
 # Clone the repository
-git clone https://github.com/your-org/prioritysuite.git
+git clone https://github.com/robpomeroy/prioritysuite.git
 cd prioritysuite
 
 # Set up virtual environment
@@ -49,9 +69,12 @@ Visit [http://127.0.0.1:8000](http://127.0.0.1:8000) in your browser.
 
 ## Production Deployment (Docker Compose)
 
+Uses the prebuilt Docker Hub image with MariaDB 11.4 and Nginx TLS (migrations run automatically on startup):
+
 ```bash
-docker compose up -d --build
-docker compose exec web python manage.py migrate
+cp .env.example .env
+# Edit .env with DJANGO_SECRET_KEY, ALLOWED_HOSTS, CSRF_TRUSTED_ORIGINS, DB_PASSWORD, DB_ROOT_PASSWORD
+docker compose up -d
 docker compose exec web python manage.py createsuperuser
 ```
 
