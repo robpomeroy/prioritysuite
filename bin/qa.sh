@@ -37,8 +37,8 @@ run_check() {
 }
 
 run_check "1" "Ruff (Linting & Style)" "${VENV_BIN}/ruff" check .
-run_check "2" "Mypy (Static Type Analysis)" "${VENV_BIN}/mypy" manage.py tests accounts config decisions exports frameworks llm
-run_check "3" "Bandit (Security Vulnerability Scan)" "${VENV_BIN}/bandit" -c pyproject.toml -r accounts config decisions exports frameworks llm -q
+run_check "2" "Mypy (Static Type Analysis)" "${VENV_BIN}/mypy" manage.py tests accounts config decisions docker exports frameworks llm
+run_check "3" "Bandit (Security Vulnerability Scan)" "${VENV_BIN}/bandit" -c pyproject.toml -r accounts config decisions docker exports frameworks llm -q
 run_check "4" "Django Migration Drift Check" "${VENV_BIN}/python" manage.py makemigrations --check --dry-run
 run_check "5" "Pytest (Full Test Suite & Coverage)" "${VENV_BIN}/pytest" --cov=. --cov-report=term-missing --cov-fail-under=85
 

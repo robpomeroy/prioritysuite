@@ -57,10 +57,10 @@ jobs:
         run: ruff check .
 
       - name: Mypy (Static Type Analysis)
-        run: mypy manage.py tests accounts config decisions exports frameworks llm
+        run: mypy manage.py tests accounts config decisions docker exports frameworks llm
 
       - name: Bandit (Security Vulnerability Scan)
-        run: bandit -c pyproject.toml -r accounts config decisions exports frameworks llm -q
+        run: bandit -c pyproject.toml -r accounts config decisions docker exports frameworks llm -q
 
       - name: Django Migration Drift Check
         run: python manage.py makemigrations --check --dry-run
@@ -109,12 +109,13 @@ jobs:
           sudo chown 10001:10001 "${DATA_DIR}"
           sudo chmod 700 "${DATA_DIR}"
 
-          # Verify container runs as non-root UID 10001
+          # Verify container runs as non-root UID 10001 and MariaDB driver links cleanly
           UID_OUT="$(docker run --rm --entrypoint id prioritysuite:ci-test -u)"
           if [ "${UID_OUT}" = "0" ]; then
             echo "ERROR: Container must not run as root."
             exit 1
           fi
+          docker run --rm --entrypoint python prioritysuite:ci-test -c "import MySQLdb; print(MySQLdb.__file__)"
 
           # Start hardened read-only container with persistent /data volume
           CID="$(docker run -d \

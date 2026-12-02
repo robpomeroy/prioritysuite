@@ -148,7 +148,8 @@ For hosted, multi-user deployments, `docker-compose.yml` combines the prebuilt `
    ```bash
    cp .env.example .env
    # Generate a strong secret key: openssl rand -base64 48
-   # Set DJANGO_SECRET_KEY, ALLOWED_HOSTS, CSRF_TRUSTED_ORIGINS, DB_PASSWORD, DB_ROOT_PASSWORD
+   # Set DJANGO_SECRET_KEY, ALLOWED_HOSTS, CSRF_TRUSTED_ORIGINS, NGINX_HOST, DB_PASSWORD, DB_ROOT_PASSWORD
+   # Optionally set PRIORITYSUITE_IMAGE=robpomeroy/prioritysuite:0.5.0 to pin a specific release tag
    # Optionally set OLLAMA_ALLOWED_HOSTS (e.g. "ollama,host.docker.internal")
    ```
 
@@ -196,7 +197,8 @@ If you already terminate TLS on an external reverse proxy:
 | `ENCRYPTION_KEY` | `""` | Optional 32-byte URL-safe base64 Fernet key for BYOK API keys. |
 | `OLLAMA_ALLOWED_HOSTS` | `""` | Comma-separated allowlisted Ollama hosts (e.g. `host.docker.internal`). |
 | `SESSION_COOKIE_SECURE` / `CSRF_COOKIE_SECURE` | `True` | Set `False` only for local `http://localhost` evaluation without TLS. |
-| `AUTO_MIGRATE` | `True` | Run `python manage.py migrate --noinput` on container startup. |
+| `NGINX_HOST` | `localhost` | Primary hostname used by the bundled Nginx reverse proxy for TLS and HTTP→HTTPS redirects. |
+| `AUTO_MIGRATE` | `True` | Run `python manage.py migrate --noinput` on container startup. Set `False` when scaling multiple `web` replicas and run migrations as a single pre-deploy job. |
 | `WAIT_FOR_DB` | `True` | Wait for `DB_HOST:DB_PORT` TCP readiness before starting when using MariaDB/MySQL. |
 | `GUNICORN_WORKERS` / `GUNICORN_THREADS` / `GUNICORN_TIMEOUT` | `2` / `4` / `120` | Gunicorn worker concurrency and request timeout settings. |
 | `DJANGO_LOG_LEVEL` | `INFO` | Stdout logging verbosity (`DEBUG`, `INFO`, `WARNING`, `ERROR`). |

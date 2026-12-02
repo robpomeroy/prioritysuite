@@ -4307,8 +4307,15 @@ def test_container_settings_csrf_and_whitenoise(monkeypatch):
     importlib.reload(config.settings)
 
 
-def test_docker_healthcheck_probe_resolution(monkeypatch):
-    from docker.healthcheck import _extract_bind_from_cmdline, resolve_probe_url
+def test_docker_healthcheck_probe_resolution(monkeypatch, tmp_path):
+    import http.client
+
+    from docker.healthcheck import (
+        _detect_gunicorn_bind,
+        _extract_bind_from_cmdline,
+        main,
+        resolve_probe_url,
+    )
 
     assert (
         _extract_bind_from_cmdline(
@@ -4323,24 +4330,95 @@ def test_docker_healthcheck_probe_resolution(monkeypatch):
         == "127.0.0.1:8080"
     )
     assert _extract_bind_from_cmdline(["gunicorn", "-b", "[::]:8443"]) == "[::]:8443"
+    assert _extract_bind_from_cmdline(["gunicorn", "-b127.0.0.1:8001"]) == "127.0.0.1:8001"
+    assert _extract_bind_from_cmdline(["gunicorn", "config.wsgi:application"]) is None
     assert _extract_bind_from_cmdline(["python", "manage.py", "runserver"]) is None
 
+    # Mock /proc inspection
+    (tmp_path / "non_pid").mkdir()
+    (tmp_path / "101").mkdir()
+    (tmp_path / "101" / "cmdline").write_bytes(b"python\x00manage.py\x00runserver\x00")
+    (tmp_path / "202").mkdir()
+    (tmp_path / "202" / "cmdline").write_bytes(
+        b"gunicorn\x00config.wsgi:application\x00--bind\x000.0.0.0:9100\x00"
+    )
+    assert _detect_gunicorn_bind(tmp_path) == "0.0.0.0:9100"
+    assert _detect_gunicorn_bind(tmp_path / "missing") is None
+
+    # Wildcards in ALLOWED_HOSTS are skipped when selecting Host header
     monkeypatch.setenv("ALLOWED_HOSTS", "0.0.0.0,priorities.example.com")
     monkeypatch.delenv("HEALTHCHECK_URL", raising=False)
     with patch("docker.healthcheck._detect_gunicorn_bind", return_value="0.0.0.0:9000"):
         url, host_hdr = resolve_probe_url()
     assert url == "http://127.0.0.1:9000/healthz/"
-    assert host_hdr == "127.0.0.1"
+    assert host_hdr == "priorities.example.com"
 
+    # Falls back to 127.0.0.1 only when no non-wildcard host remains
+    monkeypatch.setenv("ALLOWED_HOSTS", "0.0.0.0,::,*")
+    with patch("docker.healthcheck._detect_gunicorn_bind", return_value="[::]:8088"):
+        url_v6, host_hdr_v6 = resolve_probe_url()
+    assert url_v6 == "http://[::1]:8088/healthz/"
+    assert host_hdr_v6 == "127.0.0.1"
+
+    # Specific loopback and unix socket binds
     monkeypatch.setenv("ALLOWED_HOSTS", "priorities.example.com")
-    monkeypatch.setenv("GUNICORN_BIND", "0.0.0.0:8088")
+    monkeypatch.setenv("GUNICORN_BIND", "127.0.0.2:8088")
     with patch("docker.healthcheck._detect_gunicorn_bind", return_value=None):
         url2, host_hdr2 = resolve_probe_url()
-    assert url2 == "http://127.0.0.1:8088/healthz/"
+    assert url2 == "http://127.0.0.2:8088/healthz/"
     assert host_hdr2 == "priorities.example.com"
 
+    monkeypatch.setenv("GUNICORN_BIND", "unix:/tmp/gunicorn.sock")
+    with patch("docker.healthcheck._detect_gunicorn_bind", return_value=None):
+        url_unix, _ = resolve_probe_url()
+    assert url_unix == "unix:/tmp/gunicorn.sock"
+
+    # HEALTHCHECK_URL validation (http/https only)
     monkeypatch.setenv("HEALTHCHECK_URL", "http://127.0.0.1:9500/healthz/")
     url3, _ = resolve_probe_url()
     assert url3 == "http://127.0.0.1:9500/healthz/"
+
+    monkeypatch.setenv("HEALTHCHECK_URL", "file:///etc/passwd")
+    with pytest.raises(ValueError, match="must use http:// or https://"):
+        resolve_probe_url()
+
+    # main() execution paths (200 ok and non-200 failure)
+    monkeypatch.setenv("HEALTHCHECK_URL", "http://127.0.0.1:8000/healthz/")
+    mock_conn = MagicMock()
+    mock_resp = MagicMock(status=200)
+    mock_conn.getresponse.return_value = mock_resp
+    with patch.object(http.client, "HTTPConnection", return_value=mock_conn):
+        main()
+    mock_conn.request.assert_called_once_with(
+        "GET", "/healthz/", headers={"Host": "priorities.example.com"}
+    )
+    mock_conn.close.assert_called_once()
+
+    mock_conn_err = MagicMock()
+    mock_conn_err.getresponse.return_value = MagicMock(status=503)
+    with patch.object(http.client, "HTTPConnection", return_value=mock_conn_err):
+        with pytest.raises(SystemExit):
+            main()
+
+
+def test_settings_empty_numeric_env_and_log_level(monkeypatch):
+    import importlib
+
+    import config.settings
+
+    monkeypatch.setenv("DATABASE_ENGINE", "mysql")
+    monkeypatch.setenv("DB_PORT", "")
+    monkeypatch.setenv("DB_CONN_MAX_AGE", "")
+    monkeypatch.setenv("EMAIL_PORT", "")
+    monkeypatch.setenv("DJANGO_LOG_LEVEL", "")
+    importlib.reload(config.settings)
+    assert config.settings.DATABASES["default"]["PORT"] == "3306"
+    assert config.settings.DATABASES["default"]["CONN_MAX_AGE"] == 60
+    assert config.settings.EMAIL_PORT == 25
+    assert config.settings.DJANGO_LOG_LEVEL == "INFO"
+
+    for key in ("DATABASE_ENGINE", "DB_PORT", "DB_CONN_MAX_AGE", "EMAIL_PORT", "DJANGO_LOG_LEVEL"):
+        monkeypatch.delenv(key, raising=False)
+    importlib.reload(config.settings)
 
 
