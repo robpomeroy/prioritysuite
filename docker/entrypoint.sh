@@ -106,6 +106,7 @@ if [ "$#" -eq 0 ] || [ "${1:-}" = "gunicorn" ]; then
         --workers "${GUNICORN_WORKERS:-2}" \
         --threads "${GUNICORN_THREADS:-4}" \
         --timeout "${GUNICORN_TIMEOUT:-120}" \
+        --no-control-socket \
         --access-logfile - \
         --error-logfile -
 fi
